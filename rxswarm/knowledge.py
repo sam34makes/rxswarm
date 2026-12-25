@@ -40,6 +40,10 @@ CLASSES = {
 THERAPEUTIC = {"anticoagulant", "nsaid", "ace_inhibitor", "arb", "beta_blocker", "statin", "macrolide",
                "fluoroquinolone", "azole", "ssri", "ppi", "opioid", "ccb"}
 
+# Two drugs sharing one of these add to the same risk, so a label's warning about its own class still applies:
+# the citalopram label says to avoid other drugs that prolong the QT interval.
+ADDITIVE = {"qt_prolonging", "cns_depressant"}
+
 _CLASS_TERMS = {
     "anticoagulant": r"(?:oral )?anticoagulants?", "antiplatelet": r"anti-?platelets?(?: agents?| drugs?)?|platelet aggregation inhibitors?",
     "nsaid": r"NSAIDs?|non-?steroidal anti-?inflammator(?:y|ies)[a-z ]*",
@@ -57,7 +61,7 @@ _CLASS_TERMS = {
     "cyp1a2_inhibitor": r"CYP ?1A2 inhibitors?", "cyp2c9_inhibitor": r"CYP ?2C9 inhibitors?",
     "cyp2c19_inhibitor": r"CYP ?2C19 inhibitors?", "cyp2d6_inhibitor": r"CYP ?2D6 inhibitors?",
     "cyp3a4_inducer": r"CYP ?3A4? inducers?|inducers? of CYP ?3A4?",
-    "qt_prolonging": r"(?:drugs?|agents?|medications?|medicines?)[a-z ,]{0,40} prolong(?:s|ing)? the QTc?|QTc?(?: interval)?[- ]prolonging",
+    "qt_prolonging": r"(?:drugs?|agents?|medications?|medicines?)[a-z ,]{0,40} prolong(?:s|ing)? the QTc?(?! interval and which are metabolized)|QTc?(?: interval)?[- ]prolonging",
     "ssri": r"SSRIs?|selective serotonin reuptake inhibitors?", "snri": r"SNRIs?|serotonin[- ]norepinephrine reuptake inhibitors?",
     "tca": r"tricyclic(?: antidepressants?|s)?|TCAs?", "maoi": r"MAOIs?|monoamine oxidase inhibitors?|MAO inhibitors?",
     "serotonergic": r"serotonergic (?:drugs?|agents?|medications?|medicines?)", "opioid": r"opioids?",
@@ -81,7 +85,7 @@ _CONDITIONS = {
     "respiratory depression": r"respiratory depression", "myasthenia gravis": r"myasthenia gravis",
     "anuria": r"anuria",
 }
-CONDITIONS = {k: re.compile(rf"\b(?:{v})\b", re.I) for k, v in _CONDITIONS.items()}
+CONDITIONS = {k: re.compile(rf"(?<!without )\b(?:{v})\b", re.I) for k, v in _CONDITIONS.items()}
 
 
 def terms_for(drug, use_classes=True):

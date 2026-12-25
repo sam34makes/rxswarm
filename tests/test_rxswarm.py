@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from rxswarm import __main__ as cli
 from rxswarm import labels, llm, swarm
 from rxswarm.agents import Case, Finding, review, verify
 from rxswarm.export import export
@@ -123,3 +124,100 @@ def test_allergy_remark_is_not_an_interaction():
 
 def test_missing_label_is_reported():
     assert review(Case(["aspirin", "warfarin"]))["no_label"] == ["aspirin"]
+
+
+@pytest.mark.parametrize("pair", [("azithromycin", "citalopram"), ("citalopram", "levofloxacin"), ("citalopram", "ketoconazole"),
+                                  ("ciprofloxacin", "ketoconazole"), ("clarithromycin", "levofloxacin")])
+def test_two_drugs_that_both_prolong_qt_are_flagged(pair):
+    assert ("interaction", *pair) in keys(Case(list(pair)))
+
+
+def test_an_aside_about_another_drug_does_not_raise_the_severity():
+    f = review(Case(["citalopram", "azithromycin"]))["findings"][0]
+    assert "contraindicated in patients taking pimozide" in f.quote and f.severity == "avoid"
+
+
+@pytest.mark.parametrize("drug, egfr, severity", [
+    ("gemfibrozil", 10, "contraindicated"),     # "severe renal dysfunction"
+    ("ibuprofen", 10, "avoid"),                 # "advanced renal disease"
+    ("simvastatin", 20, "adjust"),              # "15 to 29 mL/min"
+    ("ciprofloxacin", 20, "adjust"),            # "5–29 mL/min"
+    ("lithium", 40, "adjust"),                  # "CLer 30 to 89 mL/min"
+    ("rivaroxaban", 50, "adjust"),              # "≤50 mL/min" includes 50
+    ("allopurinol", 10, "adjust")])
+def test_kidney_limits_in_every_form_the_labels_use(drug, egfr, severity):
+    found = {f.key: f.severity for f in review(Case([drug], egfr=egfr))["findings"]}
+    assert found.get(("renal", drug)) == severity
+    assert keys(Case([drug], egfr=95)) == set()
+
+
+@pytest.mark.parametrize("egfr", [float("nan"), float("inf"), -5])
+def test_impossible_egfr_is_an_error(egfr):
+    with pytest.raises(ValueError, match="eGFR"):
+        Case(["metformin"], egfr=egfr)
+
+
+@pytest.mark.parametrize("drug, condition", [
+    ("ibuprofen", "pregnancy"), ("lithium", "pregnancy"), ("simvastatin", "pregnancy"), ("topiramate", "pregnancy"),
+    ("naproxen", "heart failure"), ("rivaroxaban", "liver disease"), ("metoprolol", "asthma")])
+def test_condition_advice_outside_the_contraindications_is_found(drug, condition):
+    assert ("condition", *sorted((drug, condition))) in keys(Case([drug], [condition]))
+
+
+@pytest.mark.parametrize("drug, condition", [
+    ("levothyroxine", "pregnancy"),      # "should not be discontinued during pregnancy"
+    ("clopidogrel", "pregnancy"),        # "should not be withheld"
+    ("pioglitazone", "liver disease")])  # "not recommended in patients without liver disease"
+def test_reassuring_advice_is_not_a_warning(drug, condition):
+    assert keys(Case([drug], [condition])) == set()
+
+
+@pytest.mark.parametrize("drug, allergy", [
+    ("naproxen", "ibuprofen"), ("lisinopril", "enalapril"), ("tramadol", "oxycodone"), ("celecoxib", "sulfamethoxazole"),
+    ("valsartan", "valsartan"), ("aspirin", "aspirin"), ("aspirin", "nsaid")])
+def test_allergy_to_the_same_drug_or_class_is_flagged(drug, allergy):
+    assert ("allergy", *sorted({drug, allergy})) in keys(Case([drug], allergies=[allergy]))
+
+
+def test_a_class_named_for_another_reason_is_not_an_allergy():
+    assert keys(Case(["simvastatin"], allergies=["azithromycin"])) == set()
+
+
+def test_same_drug_twice_is_a_duplicate():
+    assert keys(Case(["warfarin", " Warfarin"])) == {("duplicate", "warfarin")}
+    assert keys(Case(["warfarin"])) == set()
+
+
+def test_every_check_without_a_finding_is_listed():
+    r = review(Case(["methotrexate", "amlodipine"], ["pregnancy", "asthma"], egfr=95))
+    assert "amlodipine + asthma" in r["nothing_found"] and "amlodipine + eGFR 95" in r["nothing_found"]
+    assert "methotrexate + pregnancy" not in r["nothing_found"]
+    assert "does not mean safe" in r["note"]
+
+
+def test_cli_does_not_let_silence_read_as_safe(capsys, monkeypatch):
+    def run(*args):
+        monkeypatch.setattr("sys.argv", ["rxswarm", "check", *args])
+        cli.main()
+        return capsys.readouterr().out
+    assert "Nothing was checked" in run("warfarin")
+    assert "does not mean safe" in json.loads(run("amlodipine", "famotidine", "--json"))["note"]
+
+
+def test_quote_with_the_no_cut_off_is_rejected():
+    assert "no effect" in verify(finding(subjects=("omeprazole", "propranolol"), label_drug="propranolol",
+                                         quote="interaction was observed with omeprazole."))
+
+
+def test_llm_kidney_finding_must_apply_to_this_patient():
+    quote = next(q for _, q in labels.search("metformin", ["warnings_and_cautions"], __import__("re").compile("eGFR less than 30")))
+    client, _ = fake_client([{"kind": "renal", "subjects": ["metformin"], "label_drug": "metformin",
+                              "section": "warnings_and_cautions", "quote": quote}])
+    assert keys(Case(["metformin"], egfr=95), llm=lambda c: llm.llm_agent(c, client)) == set()
+    assert keys(Case(["metformin"], egfr=20), llm=lambda c: llm.llm_agent(c, client)) == {("renal", "metformin")}
+
+
+def test_llm_empty_quote_is_rejected_not_a_crash():
+    client, _ = fake_client([{"kind": "interaction", "subjects": ["warfarin", "ibuprofen"], "label_drug": "warfarin",
+                              "section": "drug_interactions", "quote": ""}])
+    assert len(review(Case(["warfarin", "ibuprofen"]), llm=lambda c: llm.llm_agent(c, client))["rejected"]) == 1

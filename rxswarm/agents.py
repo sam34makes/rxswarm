@@ -1,11 +1,13 @@
 """The specialist agents, the verifier and the coordinator that runs them."""
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from itertools import combinations, permutations
 
 from . import labels
-from .knowledge import CLASS_TERMS, CLASSES, CONDITIONS, THERAPEUTIC, terms_for
+from .knowledge import ADDITIVE, CLASS_TERMS, CLASSES, CONDITIONS, THERAPEUTIC, terms_for
 
+NOTE = "Research and education only. Not for patient care. No finding does not mean safe."
 SEVERITY = ["info", "monitor", "adjust", "avoid", "contraindicated"]
 RISK_SECTIONS = ["contraindications", "boxed_warning", "drug_interactions", "warnings_and_cautions", "warnings"]
 ALLERGY = re.compile(r"hypersensitiv|allerg|anaphyla|urticaria|asthma", re.I)
@@ -18,9 +20,12 @@ class Case:
     allergies: list = field(default_factory=list)
     egfr: float | None = None
     pregnant: bool = False
+    repeated: list = field(init=False, default_factory=list)  # drugs entered more than once
 
     def __post_init__(self):
-        self.drugs = list(dict.fromkeys(d.lower().strip() for d in self.drugs))
+        names = [d.lower().strip() for d in self.drugs]
+        self.drugs = list(dict.fromkeys(names))
+        self.repeated = [d for d in self.drugs if names.count(d) > 1]
         self.conditions = [c.lower().strip() for c in self.conditions]
         self.allergies = [a.lower().strip() for a in self.allergies]
         if self.pregnant and "pregnancy" not in self.conditions:
@@ -31,6 +36,9 @@ class Case:
             unknown = [x for x in given if x not in known]
             if unknown:
                 raise ValueError(f"unknown {kind}: {', '.join(unknown)}. Known: {', '.join(sorted(known))}")
+        # Every comparison with NaN is false, so it would pass each kidney limit unnoticed.
+        if self.egfr is not None and not (math.isfinite(self.egfr) and self.egfr >= 0):
+            raise ValueError(f"eGFR must be a number of 0 or more, not {self.egfr}")
 
 
 @dataclass
@@ -53,9 +61,10 @@ class Finding:
 
 
 def severity(section, quote):
-    if section not in ("contraindications", "boxed_warning") and quote[-1] not in ".;:)]":
+    if section not in ("contraindications", "boxed_warning") and quote[-1:] not in ".;:)]":
         return "monitor"  # a cut from a flattened table, where the wording may belong to the next row
-    if section == "contraindications" or re.search(r"\bcontraindicated\b|do not (?:co-?administer|use|take)", quote, re.I):
+    main = re.sub(r"\([^)]*\)", "", quote)  # "(citalopram is contraindicated with pimozide)" is an aside about another drug
+    if section == "contraindications" or re.search(r"\bcontraindicated\b|do not (?:co-?administer|use|take)", main, re.I):
         return "contraindicated"
     if section == "boxed_warning" or re.search(r"\bavoid\b|not recommended|should not be", quote, re.I):
         return "avoid"
@@ -73,7 +82,7 @@ def interaction_agent(case, use_classes=True):
         hits = []
         for owner, other in permutations((a, b)):
             for name, pattern in terms_for(other, use_classes):
-                if name in CLASSES.get(owner, []):
+                if name in CLASSES.get(owner, []) and name not in ADDITIVE:
                     continue  # a label discussing its own class; duplicate_agent covers this
                 for section, quote in labels.search(owner, RISK_SECTIONS, pattern):
                     if ALLERGY.search(quote):
@@ -84,45 +93,88 @@ def interaction_agent(case, use_classes=True):
             yield _best(hits)
 
 
+# Outside the contraindications and boxed warning, a label also names a condition to reassure or to describe
+# trial patients, so only sentences that tell the reader not to use the drug, or that it harms a fetus, count.
+ADVICE = re.compile(r"\bavoid(?:ed)?\b|not recommended|should not be used|contraindicated|fetal harm|"
+                    r"harm when administered to a pregnant|discontinue[^.;]{0,40} when pregnancy", re.I)
+ADVICE_SECTIONS = ["warnings_and_cautions", "warnings", "pregnancy", "dosage_and_administration"]
+
+
 def condition_agent(case):
     for drug in case.drugs:
         for c in case.conditions:
-            hits = [Finding("condition", "condition", tuple(sorted((drug, c))), severity(s, q), drug, s, q, c)
-                    for s, q in labels.search(drug, ["contraindications", "boxed_warning"], CONDITIONS[c])]
-            if hits:
-                yield _best(hits)
+            quotes = [*labels.search(drug, ["contraindications", "boxed_warning"], CONDITIONS[c]),
+                      *((s, q) for s, q in labels.search(drug, ADVICE_SECTIONS, CONDITIONS[c]) if ADVICE.search(q))]
+            if quotes:
+                yield _best([Finding("condition", "condition", tuple(sorted((drug, c))), severity(s, q), drug, s, q, c)
+                             for s, q in quotes])
+
+
+def _allergy_quote(allergy, quote):
+    """Does the quote name this allergy? A class only counts after the allergy word: "macrolides ... hypersensitivity
+    to simvastatin" is not about a macrolide allergy."""
+    word = ALLERGY.search(quote)
+    if allergy in CLASS_TERMS:
+        return bool(word and CLASS_TERMS[allergy].search(quote))
+    (_, name), *classes = terms_for(allergy)
+    return bool(word and (name.search(quote) or any(p.search(quote, word.end()) for _, p in classes)))
 
 
 def allergy_agent(case):
     for drug in case.drugs:
         for allergy in case.allergies:
-            pattern = CLASS_TERMS.get(allergy) or re.compile(rf"\b{re.escape(allergy)}\b", re.I)
-            hits = [Finding("allergy", "allergy", tuple(sorted({drug, allergy})), "contraindicated", drug, s, q, allergy)
-                    for s, q in labels.search(drug, ["contraindications"], pattern) if ALLERGY.search(q)]
+            subjects = tuple(sorted({drug, allergy}))
+            hits = [Finding("allergy", "allergy", subjects, "monitor" if re.search(r"\bcaution should", q, re.I) else "contraindicated",
+                            drug, s, q, allergy)
+                    for pattern in ([CLASS_TERMS[allergy]] if allergy in CLASS_TERMS else [p for _, p in terms_for(allergy)])
+                    for s, q in labels.search(drug, ["contraindications"], pattern) if _allergy_quote(allergy, q)]
             if hits:
                 yield _best(hits)
+            elif allergy == drug or allergy in CLASSES.get(drug, []):
+                # Some labels say only "hypersensitivity to any component", and aspirin has no label here.
+                yield Finding("allergy", "allergy", subjects, "avoid", matched=allergy)
 
 
-THRESHOLD = re.compile(r"(?:eGFR|glomerular filtration rate|creatinine clearance|CrCl|CLcr)[^.;]{0,60}?"
-                       r"(?:below|less than|under|<|≤)\s*(?:or equal to\s*)?(\d{2,3})", re.I)
+_KIDNEY = r"(?:\be?GFR|glomerular filtration rate|creatinine clearance|\bCrCl|\bCL ?(?:cr(?:of)?|er))"
+THRESHOLD = re.compile(_KIDNEY + r"[^.;]{0,60}?(below|less than|under|<|≤)\s*(or equal to\s*)?(\d{2,3})", re.I)
+# "15 to 29 mL/min". The lookahead skips a clarithromycin row that applies only with certain HIV medicines.
+RANGE = re.compile(r"\b\d{1,2}\s*(?:to|and|-|–)\s*(\d{2}) mL/min(?!\) taking concomitant)", re.I)
+# Words instead of a number. FDA counts "severe" as below 30 mL/min (Table 1, https://www.fda.gov/media/78573/download).
+# "Advanced" has no fixed number, so it is used only below 15, which KDIGO 2024 calls kidney failure
+# (Table 2, https://kdigo.org/wp-content/uploads/2024/03/KDIGO-2024-CKD-Guideline.pdf).
+WORDING = re.compile(r"\b(severe|advanced) (?:renal|kidney) (?:impairment|insufficiency|dysfunction|disease|failure)", re.I)
+
+
+def kidney_number(quote, egfr):
+    """Does the quote give a kidney-function number that this eGFR falls under?"""
+    return (any(egfr < int(n) or (egfr == int(n) and (sign == "≤" or equal)) for sign, equal, n in THRESHOLD.findall(quote))
+            or any(egfr < int(top) + 1 for top in RANGE.findall(quote)))
+
+
+def kidney_wording(quote, egfr):
+    return any(egfr < (30 if w.lower() == "severe" else 15) for w in WORDING.findall(quote))
 
 
 def renal_agent(case):
     if case.egfr is None:
         return
+    pattern = re.compile("|".join(p.pattern for p in (THRESHOLD, RANGE, WORDING)), re.I)
     for drug in case.drugs:
         hits = []
         for s, q in labels.search(drug, ["contraindications", "boxed_warning", "dosage_and_administration",
-                                         "warnings_and_cautions", "warnings"], THRESHOLD):
-            limits = [int(m.group(1)) for m in THRESHOLD.finditer(q)]
-            if any(case.egfr < n for n in limits):
+                                         "warnings_and_cautions", "warnings"], pattern):
+            number = kidney_number(q, case.egfr)
+            if number or kidney_wording(q, case.egfr):
                 sev = severity(s, q)
-                hits.append(Finding("renal", "renal", (drug,), "adjust" if sev == "monitor" else sev, drug, s, q, "renal function"))
-        if hits:
-            yield _best(hits)
+                hits.append(Finding("renal", "renal", (drug,), "adjust" if number and sev == "monitor" else sev,
+                                    drug, s, q, "renal function"))
+        if hits:  # a number is clearer evidence than a word
+            yield max(hits, key=lambda f: (SEVERITY.index(f.severity), kidney_number(f.quote, case.egfr), -len(f.quote)))
 
 
 def duplicate_agent(case):
+    for d in case.repeated:
+        yield Finding("duplicate", "duplicate", (d,), "avoid", matched=d)
     for a, b in combinations(sorted(case.drugs), 2):
         for c in sorted(THERAPEUTIC & set(CLASSES.get(a, [])) & set(CLASSES.get(b, []))):
             yield Finding("duplicate", "duplicate", (a, b), "avoid", matched=c)
@@ -132,7 +184,9 @@ def route(case):
     """Call only the specialists this case needs, as MDAgents does by complexity."""
     team = []
     if len(case.drugs) > 1:
-        team += [interaction_agent, duplicate_agent]
+        team.append(interaction_agent)
+    if len(case.drugs) > 1 or case.repeated:
+        team.append(duplicate_agent)
     if case.conditions:
         team.append(condition_agent)
     if case.allergies:
@@ -142,26 +196,47 @@ def route(case):
     return team
 
 
-def verify(finding):
+def verify(finding, case=None):
     """Return a rejection reason, or None. Trusts nothing the proposing agent said."""
     f = finding
+    if f.kind == "duplicate" and len(f.subjects) == 1:
+        return None if case and f.subjects[0] in case.repeated and f.matched == f.subjects[0] else "drug is not listed twice"
     if f.kind == "duplicate":
         shared = set(CLASSES.get(f.subjects[0], [])) & set(CLASSES.get(f.subjects[-1], []))
         return None if f.matched in shared else "drugs do not share that class"
+    if f.kind == "allergy" and not f.quote:  # rests on the class table, like a duplicate
+        same = any({d, f.matched} == set(f.subjects) and f.matched in (d, *CLASSES.get(d, [])) for d in f.subjects)
+        return None if same else "drug is not in that class"
     if f.label_drug not in f.subjects:
         return "quote is not from the label of a drug in this finding"
     if len(f.quote) < labels.MIN_QUOTE or f.quote not in labels.load()[f.label_drug]["sections"].get(f.section, ""):
         return "quote is not in the cited label section"
-    if labels.NEGATED.search(f.quote):
+    if labels.negated(f.label_drug, f.section, f.quote):
         return "quote reports no effect"
     others = [s for s in f.subjects if s != f.label_drug] or [f.label_drug]
     if f.kind == "renal":
-        ok = THRESHOLD.search(f.quote)
-    elif f.kind == "interaction":
+        if case is None or case.egfr is None:
+            return "no eGFR was given"
+        ok = kidney_number(f.quote, case.egfr) or kidney_wording(f.quote, case.egfr)
+        return None if ok else "quote gives no kidney limit that this eGFR falls under"
+    if f.kind == "interaction":
         ok = any(p.search(f.quote) for o in others for _, p in terms_for(o))
+    elif f.kind == "allergy":
+        ok = any(_allergy_quote(o, f.quote) for o in others)
     else:
-        ok = any((CONDITIONS.get(o) or CLASS_TERMS.get(o) or re.compile(re.escape(o), re.I)).search(f.quote) for o in others)
+        ok = any(CONDITIONS[o].search(f.quote) for o in others if o in CONDITIONS)
     return None if ok else "quote does not mention the other drug, class or condition"
+
+
+def _nothing_found(case, keys):
+    """Every check that ended without a finding, so that silence about one drug is visible next to a warning about another."""
+    asked = [(f"{a} + {b}", ("interaction", a, b), ("duplicate", a, b)) for a, b in combinations(sorted(case.drugs), 2)]
+    for d in case.drugs:
+        asked += [(f"{d} + {c}", ("condition", *sorted((d, c)))) for c in case.conditions]
+        asked += [(f"{d} + {a} allergy", ("allergy", *sorted({d, a}))) for a in case.allergies]
+        if case.egfr is not None:
+            asked.append((f"{d} + eGFR {case.egfr:g}", ("renal", d)))
+    return [name for name, *wanted in asked if not keys & set(wanted)]
 
 
 def review(case, llm=None):
@@ -172,7 +247,7 @@ def review(case, llm=None):
         proposals += llm(case)
     accepted, rejected = {}, []
     for f in proposals:
-        reason = verify(f)
+        reason = verify(f, case)
         if reason:
             rejected.append({**f.to_dict(), "reason": reason})
         elif f.key not in accepted or SEVERITY.index(f.severity) > SEVERITY.index(accepted[f.key].severity):
@@ -180,4 +255,5 @@ def review(case, llm=None):
     findings = sorted(accepted.values(), key=lambda f: -SEVERITY.index(f.severity))
     return {"agents": [a.__name__ for a in team] + (["llm_agent"] if llm else []),
             "findings": findings, "rejected": rejected,
+            "nothing_found": _nothing_found(case, set(accepted)), "note": NOTE,
             "no_label": [d for d in case.drugs if not labels.load()[d]["sections"]]}

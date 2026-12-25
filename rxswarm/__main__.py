@@ -46,14 +46,17 @@ def main():
     print("Agents used:", ", ".join(result["agents"]) or "none")
     for f in result["findings"]:
         print(f"\n[{f.severity.upper()}] {f.kind}: {' + '.join(f.subjects)}")
-        print(f'  {f.label_drug} label, {f.section}: "{f.quote}"' if f.quote else f"  same class: {f.matched}")
+        basis = "same drug" if f.matched in f.subjects and len(f.subjects) == 1 else "same class"
+        print(f'  {f.label_drug} label, {f.section}: "{f.quote}"' if f.quote else f"  {basis}: {f.matched}")
     if result["no_label"]:
         print("\nNo usable label for:", ", ".join(result["no_label"]) + ". Only the other drugs' labels were searched.")
-    if not result["findings"]:
-        print("\nNo label evidence found. This does not mean the combination is safe.")
+    if not result["agents"]:
+        print("\nNothing was checked. Give at least two drugs, or add --condition, --allergy, --egfr or --pregnant.")
+    if result["nothing_found"]:
+        print("\nNo label evidence found for:", "; ".join(result["nothing_found"]) + ". This does not mean they are safe.")
     if result["rejected"]:
         print(f"\n{len(result['rejected'])} proposal(s) rejected by the verifier (use --json to see them).")
-    print("\nResearch and education only. Not for patient care.")
+    print("\n" + result["note"])
 
 
 if __name__ == "__main__":

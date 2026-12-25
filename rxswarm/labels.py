@@ -36,6 +36,22 @@ def window(sentence, match):
     return sentence[start:end]
 
 
+def negated(drug, section, quote):
+    """Does the quote, or the label sentence it was cut from, report no effect? "No interaction was observed
+    with X" must not pass once the "No" is trimmed off."""
+    text = load()[drug]["sections"][section]
+    start, pos = text.find(quote), 0
+    end = start + len(quote)
+    for s in sentences(drug, section):
+        at = text.find(s, pos)
+        pos = at + len(s)
+        if at < end and pos > start:  # this sentence overlaps the quote
+            # A long run-on is a flattened table with unrelated rows, so there only a "no" touching the quote counts.
+            if any(len(s) <= MAX_QUOTE or start - 2 <= at + m.end() and at + m.start() < end for m in NEGATED.finditer(s)):
+                return True
+    return False
+
+
 def search(drug, sections, pattern):
     """Yield (section, verbatim quote) for every non-negated sentence matching the pattern."""
     for section in sections:
