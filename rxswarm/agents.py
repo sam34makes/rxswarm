@@ -229,14 +229,15 @@ def verify(finding, case=None):
 
 
 def _nothing_found(case, keys):
-    """Every check that ended without a finding, so that silence about one drug is visible next to a warning about another."""
-    asked = [(f"{a} + {b}", ("interaction", a, b), ("duplicate", a, b)) for a, b in combinations(sorted(case.drugs), 2)]
+    """Every label search that ended without a finding, so that silence about one drug is visible next to a warning about
+    another. Duplicates are not listed: they come from the class table, not from a label."""
+    asked = [(f"{a} + {b} interaction", ("interaction", a, b)) for a, b in combinations(sorted(case.drugs), 2)]
     for d in case.drugs:
         asked += [(f"{d} + {c}", ("condition", *sorted((d, c)))) for c in case.conditions]
         asked += [(f"{d} + {a} allergy", ("allergy", *sorted({d, a}))) for a in case.allergies]
         if case.egfr is not None:
             asked.append((f"{d} + eGFR {case.egfr:g}", ("renal", d)))
-    return [name for name, *wanted in asked if not keys & set(wanted)]
+    return [name for name, key in asked if key not in keys]
 
 
 def review(case, llm=None):

@@ -195,6 +195,18 @@ def test_every_check_without_a_finding_is_listed():
     assert "does not mean safe" in r["note"]
 
 
+def test_a_duplicate_does_not_hide_that_no_interaction_was_found():
+    r = review(Case(["atorvastatin", "simvastatin"]))
+    assert [f.kind for f in r["findings"]] == ["duplicate"]
+    assert r["nothing_found"] == ["atorvastatin + simvastatin interaction"]
+
+
+@pytest.mark.parametrize("other", ["digoxin", "colchicine", "phenytoin"])
+def test_not_reported_in_trials_is_no_warning_but_the_advice_to_monitor_is(other):
+    (f,) = review(Case(["azithromycin", other]))["findings"]
+    assert f.severity == "monitor" and "careful monitoring of patients is advised" in f.quote
+
+
 def test_cli_does_not_let_silence_read_as_safe(capsys, monkeypatch):
     def run(*args):
         monkeypatch.setattr("sys.argv", ["rxswarm", "check", *args])

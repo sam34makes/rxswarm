@@ -8,7 +8,7 @@ PATH = pathlib.Path(__file__).parent.parent / "data" / "labels.json"
 MIN_QUOTE, MAX_QUOTE = 20, 420  # shorter than this is a heading or cross-reference
 # A sentence reporting that nothing happened must not be used as a warning.
 NEGATED = re.compile(
-    r"\b(did not|does not|do not (?:appear|affect|alter)|had no|has no|have no|not (?:clinically|significantly)|"
+    r"\b(did not|does not|do not (?:appear|affect|alter)|had no|has no|have no|ha(?:s|ve) not been reported|not (?:clinically|significantly)|"
     r"no (?:clinically|significant|statistically|dose|dosage|effect|pharmacokinetic|evidence|information|interaction|relevant|meaningful))\b", re.I)
 
 
