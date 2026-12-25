@@ -233,3 +233,41 @@ def test_llm_empty_quote_is_rejected_not_a_crash():
     client, _ = fake_client([{"kind": "interaction", "subjects": ["warfarin", "ibuprofen"], "label_drug": "warfarin",
                               "section": "drug_interactions", "quote": ""}])
     assert len(review(Case(["warfarin", "ibuprofen"]), llm=lambda c: llm.llm_agent(c, client))["rejected"]) == 1
+
+
+@pytest.mark.parametrize("drug, egfr, covers", [
+    ("spironolactone", 10, "30 to 50"), ("simvastatin", 10, "15 to 29"), ("venlafaxine", 5, "10 to 70")])
+def test_kidney_advice_for_a_higher_range_says_it_does_not_cover_this_patient(drug, egfr, covers):
+    (f,) = review(Case([drug], egfr=egfr))["findings"]
+    assert covers in f.note and f"eGFR {egfr} is below" in f.note
+
+
+@pytest.mark.parametrize("drug, egfr", [("spironolactone", 40), ("simvastatin", 20), ("metformin", 10), ("gemfibrozil", 10)])
+def test_kidney_advice_that_covers_the_patient_has_no_note(drug, egfr):
+    (f,) = review(Case([drug], egfr=egfr))["findings"]
+    assert f.note == ""
+
+
+def test_llm_and_cli_carry_the_kidney_range_note(capsys, monkeypatch):
+    (f,) = review(Case(["spironolactone"], egfr=10))["findings"]
+    bare = finding(kind="renal", subjects=("spironolactone",), severity="avoid", label_drug="spironolactone", section=f.section, quote=f.quote)
+    (g,) = review(Case(["spironolactone"], egfr=10), llm=lambda c: [bare])["findings"]
+    assert g is bare and "30 to 50" in g.note
+    monkeypatch.setattr("sys.argv", ["rxswarm", "check", "spironolactone", "--egfr", "10"])
+    cli.main()
+    assert "eGFR 10 is below" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("drug, quote", [
+    ("levothyroxine", "Levothyroxine sodium should not be discontinued during pregnancy"),
+    ("levothyroxine", "discontinued during pregnancy and hypothyroidism diagnosed during pregnancy"),  # "should not be" cut off
+    ("clopidogrel", "Therapy for the pregnant woman should not be withheld")])
+def test_llm_cannot_turn_keep_taking_it_into_a_warning(drug, quote):
+    f = finding(kind="condition", subjects=tuple(sorted((drug, "pregnancy"))), label_drug=drug, section="pregnancy", quote=quote)
+    assert quote in labels.load()[drug]["sections"]["pregnancy"] and verify(f)
+
+
+def test_llm_can_still_report_a_real_warning_the_condition_agent_misses():
+    quote = next(q for _, q in labels.search("carbamazepine", ["warnings"], __import__("re").compile("spina bifida")))
+    assert verify(finding(kind="condition", subjects=("carbamazepine", "pregnancy"), label_drug="carbamazepine",
+                          section="warnings", quote=quote)) is None

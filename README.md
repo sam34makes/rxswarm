@@ -36,7 +36,7 @@ case → router → interaction, condition, allergy, kidney, duplicate agents �
 
 - **Router:** calls only the agents a case needs.
 - **Agents:** search label text for the other drug's name, its class, or the enzyme it affects.
-- **Verifier:** checks that the quote is in the cited section, names the right thing, and doesn't say "no effect", even if the "no" was cut off. Kidney quotes must also apply to the eGFR given. Duplicate-therapy warnings, and an allergy to a listed drug whose label doesn't name it, have no quote; they are checked against the class table.
+- **Verifier:** checks that the quote is in the cited section, names the right thing, and doesn't say "no effect" or "should not be discontinued", even if the "no" was cut off. Kidney quotes must also apply to the eGFR given. If the label's advice is only for a higher range, the warning stays, with a note that its dose is not for this patient. Duplicate-therapy warnings, and an allergy to a listed drug whose label doesn't name it, have no quote; they are checked against the class table.
 - **Silence:** every check that found nothing is listed by name.
 - **LLM agent:** can suggest more findings, but goes through the same verifier.
 

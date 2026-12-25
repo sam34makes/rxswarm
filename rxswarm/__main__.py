@@ -48,6 +48,8 @@ def main():
         print(f"\n[{f.severity.upper()}] {f.kind}: {' + '.join(f.subjects)}")
         basis = "same drug" if f.matched in f.subjects and len(f.subjects) == 1 else "same class"
         print(f'  {f.label_drug} label, {f.section}: "{f.quote}"' if f.quote else f"  {basis}: {f.matched}")
+        if f.note:
+            print(f"  Note: {f.note}")
     if result["no_label"]:
         print("\nNo usable label for:", ", ".join(result["no_label"]) + ". Only the other drugs' labels were searched.")
     if not result["agents"]:

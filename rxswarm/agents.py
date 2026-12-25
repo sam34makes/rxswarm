@@ -51,6 +51,7 @@ class Finding:
     section: str = ""
     quote: str = ""
     matched: str = ""        # the drug name, class or condition the quote mentions
+    note: str = ""           # set by review(), never by an agent: why the quote may not fit this patient
 
     @property
     def key(self):
@@ -138,7 +139,7 @@ def allergy_agent(case):
 _KIDNEY = r"(?:\be?GFR|glomerular filtration rate|creatinine clearance|\bCrCl|\bCL ?(?:cr(?:of)?|er))"
 THRESHOLD = re.compile(_KIDNEY + r"[^.;]{0,60}?(below|less than|under|<|≤)\s*(or equal to\s*)?(\d{2,3})", re.I)
 # "15 to 29 mL/min". The lookahead skips a clarithromycin row that applies only with certain HIV medicines.
-RANGE = re.compile(r"\b\d{1,2}\s*(?:to|and|-|–)\s*(\d{2}) mL/min(?!\) taking concomitant)", re.I)
+RANGE = re.compile(r"\b(\d{1,2})\s*(?:to|and|-|–)\s*(\d{2}) mL/min(?!\) taking concomitant)", re.I)
 # Words instead of a number. FDA counts "severe" as below 30 mL/min (Table 1, https://www.fda.gov/media/78573/download).
 # "Advanced" has no fixed number, so it is used only below 15, which KDIGO 2024 calls kidney failure
 # (Table 2, https://kdigo.org/wp-content/uploads/2024/03/KDIGO-2024-CKD-Guideline.pdf).
@@ -146,9 +147,23 @@ WORDING = re.compile(r"\b(severe|advanced) (?:renal|kidney) (?:impairment|insuff
 
 
 def kidney_number(quote, egfr):
-    """Does the quote give a kidney-function number that this eGFR falls under?"""
-    return (any(egfr < int(n) or (egfr == int(n) and (sign == "≤" or equal)) for sign, equal, n in THRESHOLD.findall(quote))
-            or any(egfr < int(top) + 1 for top in RANGE.findall(quote)))
+    """Does the quote give a kidney-function number that this eGFR falls under? Below a range still counts, because
+    dropping a warning for "30 to 50" at eGFR 10 would look like an all-clear. range_note() says so."""
+    return _under_threshold(quote, egfr) or any(egfr < int(top) + 1 for _, top in RANGE.findall(quote))
+
+
+def _under_threshold(quote, egfr):
+    return any(egfr < int(n) or (egfr == int(n) and (sign == "≤" or equal)) for sign, equal, n in THRESHOLD.findall(quote))
+
+
+def range_note(quote, egfr):
+    """A sentence for the reader when the quote's kidney advice is only for higher eGFR values than this one."""
+    ranges = sorted((int(low), int(top)) for low, top in RANGE.findall(quote) if egfr < int(top) + 1)
+    if not ranges or egfr >= ranges[0][0] or _under_threshold(quote, egfr):
+        return ""
+    low, top = ranges[0]
+    return (f"This label text covers {low} to {top} mL/min. eGFR {egfr:g} is below that, "
+            "so do not use its dose for this patient. Check the full label.")
 
 
 def kidney_wording(quote, egfr):
@@ -168,8 +183,9 @@ def renal_agent(case):
                 sev = severity(s, q)
                 hits.append(Finding("renal", "renal", (drug,), "adjust" if number and sev == "monitor" else sev,
                                     drug, s, q, "renal function"))
-        if hits:  # a number is clearer evidence than a word
-            yield max(hits, key=lambda f: (SEVERITY.index(f.severity), kidney_number(f.quote, case.egfr), -len(f.quote)))
+        if hits:  # advice that covers this patient comes first, and a number is clearer evidence than a word
+            yield max(hits, key=lambda f: (SEVERITY.index(f.severity), not range_note(f.quote, case.egfr),
+                                           kidney_number(f.quote, case.egfr), -len(f.quote)))
 
 
 def duplicate_agent(case):
@@ -212,7 +228,7 @@ def verify(finding, case=None):
     if len(f.quote) < labels.MIN_QUOTE or f.quote not in labels.load()[f.label_drug]["sections"].get(f.section, ""):
         return "quote is not in the cited label section"
     if labels.negated(f.label_drug, f.section, f.quote):
-        return "quote reports no effect"
+        return "quote reports no effect or says to keep taking the drug"
     others = [s for s in f.subjects if s != f.label_drug] or [f.label_drug]
     if f.kind == "renal":
         if case is None or case.egfr is None:
@@ -253,6 +269,8 @@ def review(case, llm=None):
             rejected.append({**f.to_dict(), "reason": reason})
         elif f.key not in accepted or SEVERITY.index(f.severity) > SEVERITY.index(accepted[f.key].severity):
             accepted[f.key] = f
+    for f in accepted.values():
+        f.note = range_note(f.quote, case.egfr) if f.kind == "renal" else ""
     findings = sorted(accepted.values(), key=lambda f: -SEVERITY.index(f.severity))
     return {"agents": [a.__name__ for a in team] + (["llm_agent"] if llm else []),
             "findings": findings, "rejected": rejected,
