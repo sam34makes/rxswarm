@@ -19,9 +19,11 @@ Agents used: interaction_agent, duplicate_agent, renal_agent
 
 [CONTRAINDICATED] interaction: clarithromycin + simvastatin
   clarithromycin label, warnings_and_cautions: "The use of clarithromycin with lomitapide, simvastatin, ..."
+
+No label evidence found for: simvastatin + eGFR 40; clarithromycin + eGFR 40. This does not mean they are safe.
 ```
 
-Other options: `--condition asthma`, `--allergy penicillin`, `--pregnant`, `--json`. It covers 74 common drugs. A name it doesn't know is an error, never a silent pass.
+Other options: `--condition asthma`, `--allergy penicillin`, `--pregnant`, `--json`. It covers 74 common drugs by generic name. A name it doesn't know, brand names included, is an error, never a silent pass. So is an eGFR that is negative or not a number.
 
 ## How it works
 
@@ -34,10 +36,21 @@ case → router → interaction, condition, allergy, kidney, duplicate agents �
 
 - **Router:** calls only the agents a case needs.
 - **Agents:** search label text for the other drug's name, its class, or the enzyme it affects.
-- **Verifier:** checks that the quote is in the cited section, names the right thing, and doesn't say "no effect". Duplicate-therapy warnings have no quote; they are checked against the class table.
+- **Verifier:** checks that the quote is in the cited section, names the right thing, and doesn't say "no effect", even if the "no" was cut off. Kidney quotes must also apply to the eGFR given. Duplicate-therapy warnings, and an allergy to a listed drug whose label doesn't name it, have no quote; they are checked against the class table.
+- **Silence:** every check that found nothing is listed by name.
 - **LLM agent:** can suggest more findings, but goes through the same verifier.
 
 [docs/RESEARCH.md](docs/RESEARCH.md) explains the papers behind these choices.
+
+## How it differs from similar tools
+
+| Project | What its page says it does |
+|---|---|
+| [DDInter 2.0](https://ddinter2.scbdd.com/) | Database of 302,516 interactions between 2,290 drugs, with risk levels, mechanisms and advice. Far wider coverage than this project. |
+| [PillChecker API](https://github.com/SPerekrestova/pillchecker-api) | Looks pairs up in DDInter, falls back to openFDA label text, and rates severity with a zero-shot text classifier. Accepts brand names. |
+| [MedKit](https://interestng.github.io/medkit/docs_interactions.html) | Checks drug pairs against openFDA warnings and rates severity by keywords, as RxSwarm does. |
+
+RxSwarm covers far fewer drugs. What it adds is a separate check that each quote is really in the label, and checks for kidney function, pregnancy, conditions and allergies. The PillChecker and MedKit pages did not mention those when read in December 2026.
 
 ## Results
 
@@ -49,9 +62,11 @@ case → router → interaction, condition, allergy, kidney, duplicate agents �
 | test (read during an audit, then bugs fixed) | 24/24 | 0/8 |
 | holdout (written after those fixes) | 20/20 | 0/11 |
 
+A later round of fixes for missed kidney, pregnancy, allergy and QT warnings left all three rows unchanged, so these cases did not cover those gaps. The holdout was scored once after those fixes and not used to make them.
+
 Read these as a sanity check, not as accuracy. The cases are well-known textbook problems written by the AI that built the tool. On the holdout, searching by drug name alone found 11 of 13 interactions; adding classes found all 13.
 
-The agents flag 836 of the 2,701 possible drug pairs (31%). Many of those are weak class-level matches, which would mean too many alerts in practice.
+The agents flag 850 of the 2,701 possible drug pairs (31%). Many of those are weak class-level matches, which would mean too many alerts in practice.
 
 ### Swarm learning
 
@@ -79,7 +94,7 @@ python scripts/fetch_labels.py   # refresh the labels from openFDA; results may 
 
 ## Training data
 
-`data/sft/` holds 763 training and 490 test conversations in chat format. No test drug appears in the training file. About a third of rows teach the model to say it found no evidence, without calling the combination safe.
+`data/sft/` holds 766 training and 508 test conversations in chat format. No test drug appears in the training file. About a third of rows teach the model to say it found no evidence, without calling the combination safe.
 
 The rows are machine-made, and each is marked `"reviewed_by_pharmacist": false`. Have a pharmacist review them before training anything that matters.
 
@@ -96,9 +111,12 @@ This sends the case to the Claude API, which costs money and retains data for 30
 ## Known limits
 
 - One label per drug, US only. Labels leave out many interactions.
+- Five drugs have only a combination product's label here: amlodipine, hydrochlorothiazide, empagliflozin, metronidazole and sulfamethoxazole. Some of their warnings belong to the other ingredient.
 - Tables in the labels are flattened, so quotes from them can mix rows. Those are rated "monitor" at most unless they come from a contraindication or boxed warning.
 - Aspirin has no usable label here, so only the other drug's label is searched. The tool says so.
 - The kidney agent treats eGFR and creatinine clearance as the same number. They are not.
+- When a label says "severe" kidney impairment without a number, it is read as below 30, as in [FDA guidance](https://www.fda.gov/media/78573/download) (Table 1). "Advanced" has no agreed number, so it only counts below 15, and a warning for 15 to 29 can be missed.
+- For conditions and pregnancy, only sentences that advise against the drug or mention harm to a fetus are used. Softer wording is missed.
 - The drug class table was written by hand and needs expert review.
 - The swarm runs in one process. It has no networking, access control or encryption, and shared weights can still leak information about training data.
 
