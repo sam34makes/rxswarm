@@ -271,3 +271,45 @@ def test_llm_can_still_report_a_real_warning_the_condition_agent_misses():
     quote = next(q for _, q in labels.search("carbamazepine", ["warnings"], __import__("re").compile("spina bifida")))
     assert verify(finding(kind="condition", subjects=("carbamazepine", "pregnancy"), label_drug="carbamazepine",
                           section="warnings", quote=quote)) is None
+
+
+@pytest.mark.parametrize("drug", ["ibuprofen", "naproxen", "celecoxib", "meloxicam"])
+def test_advanced_renal_disease_counts_below_30(drug):  # KDIGO 2012, Table 32: avoid NSAIDs below 30
+    (f,) = review(Case([drug], egfr=29))["findings"]
+    assert f.severity == "avoid"
+    assert keys(Case([drug], egfr=30)) == set()
+
+
+@pytest.mark.parametrize("drug, condition, severity, says", [
+    ("clarithromycin", "myasthenia gravis", "monitor", "Exacerbation of myasthenia gravis"),   # "not recommended" is about pregnancy
+    ("meloxicam", "liver disease", "monitor", "Monitor renal function"),                       # "avoid" is about heart failure
+    ("clarithromycin", "bradycardia", "avoid", "Avoid clarithromycin in patients with")])      # its own clause does say avoid
+def test_severity_comes_from_the_clause_about_this_condition(drug, condition, severity, says):
+    (f,) = review(Case([drug], [condition]))["findings"]
+    assert f.severity == severity and says in f.quote
+    assert f.quote in labels.load()[drug]["sections"][f.section]
+
+
+def test_llm_severity_comes_from_the_clause_about_this_condition():
+    text = labels.load()["clarithromycin"]["sections"]["warnings_and_cautions"]
+    end = text.index("Exacerbation of myasthenia gravis has been reported")
+    quote = text[text.index("clarithromycin is not recommended for use in pregnant", end - 400):text.index(".", end + 40) + 1]
+    client, _ = fake_client([{"kind": "condition", "subjects": ["clarithromycin", "myasthenia gravis"], "label_drug": "clarithromycin",
+                              "section": "warnings_and_cautions", "quote": quote}])
+    (f,) = llm.llm_agent(Case(["clarithromycin"], ["myasthenia gravis"]), client)
+    assert f.severity == "monitor"
+
+
+@pytest.mark.parametrize("quote", ["Tetracycline can cause fetal harm when administered to a pregnant woman.",
+                                   "can cause fetal harm when administered to a pregnant woman."])  # the name cut off
+def test_a_warning_about_another_ingredient_is_not_about_this_drug(quote):
+    f = finding(kind="condition", subjects=("metronidazole", "pregnancy"), label_drug="metronidazole",
+                section="warnings_and_cautions", quote=quote)
+    assert quote in labels.load()["metronidazole"]["sections"]["warnings_and_cautions"]
+    assert "another ingredient" in (verify(f) or "")
+
+
+def test_a_warning_about_the_whole_combination_still_counts():
+    quote = next(q for _, q in labels.search("amlodipine", ["warnings_and_cautions"], __import__("re").compile("When pregnancy is detected")))
+    assert verify(finding(kind="condition", subjects=("amlodipine", "pregnancy"), label_drug="amlodipine",
+                          section="warnings_and_cautions", quote=quote)) is None

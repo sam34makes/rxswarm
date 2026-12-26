@@ -111,11 +111,11 @@ This sends the case to the Claude API, which costs money and retains data for 30
 ## Known limits
 
 - One label per drug, US only. Labels leave out many interactions.
-- Five drugs have only a combination product's label here: amlodipine, hydrochlorothiazide, empagliflozin, metronidazole and sulfamethoxazole. Some of their warnings belong to the other ingredient.
+- Five drugs have only a combination product's label here: amlodipine, hydrochlorothiazide, empagliflozin, metronidazole and sulfamethoxazole. Some of their warnings belong to another ingredient. Condition warnings that name only another ingredient are left out; other mix-ups are still possible.
 - Tables in the labels are flattened, so quotes from them can mix rows. Those are rated "monitor" at most unless they come from a contraindication or boxed warning.
 - Aspirin has no usable label here, so only the other drug's label is searched. The tool says so.
 - The kidney agent treats eGFR and creatinine clearance as the same number. They are not.
-- When a label says "severe" kidney impairment without a number, it is read as below 30, as in [FDA guidance](https://www.fda.gov/media/78573/download) (Table 1). "Advanced" has no agreed number, so it only counts below 15, and a warning for 15 to 29 can be missed.
+- When a label says "severe" kidney impairment without a number, it is read as below 30, as in [FDA guidance](https://www.fda.gov/media/78573/download) (Table 1). "Advanced" has no agreed number. Only the ibuprofen, naproxen, celecoxib and meloxicam labels use it here, and it is also read as below 30, because [KDIGO 2012](https://kdigo.org/wp-content/uploads/2017/02/KDIGO_2012_CKD_GL.pdf) (Table 32, page 103) says to avoid NSAIDs below 30.
 - For conditions and pregnancy, only sentences that advise against the drug or mention harm to a fetus are used. Softer wording is missed.
 - The drug class table was written by hand and needs expert review.
 - The swarm runs in one process. It has no networking, access control or encryption, and shared weights can still leak information about training data.

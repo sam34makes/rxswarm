@@ -85,6 +85,11 @@ _CONDITIONS = {
     "respiratory depression": r"respiratory depression", "myasthenia gravis": r"myasthenia gravis",
     "anuria": r"anuria",
 }
+# These drugs have only a combination product's label here, so some of its warnings belong to another ingredient.
+OTHER_INGREDIENTS = {k: re.compile(rf"\b(?:{v})\b", re.I) for k, v in {
+    "amlodipine": "olmesartan|hydrochlorothiazide", "hydrochlorothiazide": "olmesartan|amlodipine",
+    "empagliflozin": "linagliptin|metformin", "metronidazole": "bismuth|tetracyclines?", "sulfamethoxazole": "trimethoprim",
+}.items()}
 CONDITIONS = {k: re.compile(rf"(?<!without )\b(?:{v})\b", re.I) for k, v in _CONDITIONS.items()}
 
 

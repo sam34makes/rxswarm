@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 from itertools import combinations, permutations
 
 from . import labels
-from .knowledge import ADDITIVE, CLASS_TERMS, CLASSES, CONDITIONS, THERAPEUTIC, terms_for
+from .knowledge import ADDITIVE, CLASS_TERMS, CLASSES, CONDITIONS, OTHER_INGREDIENTS, THERAPEUTIC, terms_for
 
 NOTE = "Research and education only. Not for patient care. No finding does not mean safe."
 SEVERITY = ["info", "monitor", "adjust", "avoid", "contraindicated"]
@@ -101,11 +101,22 @@ ADVICE = re.compile(r"\bavoid(?:ed)?\b|not recommended|should not be used|contra
 ADVICE_SECTIONS = ["warnings_and_cautions", "warnings", "pregnancy", "dosage_and_administration"]
 
 
+def _other_ingredient(drug, section, quote):
+    """Is this only about another ingredient of the combination product? Reads the whole sentence, so cutting the name
+    off the quote does not hide it."""
+    if drug not in OTHER_INGREDIENTS:
+        return False
+    text = next((s for s in labels.sentences(drug, section) if quote in s and len(s) <= labels.MAX_QUOTE), quote)
+    return bool(OTHER_INGREDIENTS[drug].search(text)) and not re.search(rf"\b{drug}\b", text, re.I)
+
+
 def condition_agent(case):
     for drug in case.drugs:
         for c in case.conditions:
             quotes = [*labels.search(drug, ["contraindications", "boxed_warning"], CONDITIONS[c]),
-                      *((s, q) for s, q in labels.search(drug, ADVICE_SECTIONS, CONDITIONS[c]) if ADVICE.search(q))]
+                      *((s, labels.clause(q, CONDITIONS[c])) for s, q in labels.search(drug, ADVICE_SECTIONS, CONDITIONS[c])
+                        if ADVICE.search(q))]
+            quotes = [(s, q) for s, q in quotes if not _other_ingredient(drug, s, q)]
             if quotes:
                 yield _best([Finding("condition", "condition", tuple(sorted((drug, c))), severity(s, q), drug, s, q, c)
                              for s, q in quotes])
@@ -141,9 +152,9 @@ THRESHOLD = re.compile(_KIDNEY + r"[^.;]{0,60}?(below|less than|under|<|≤)\s*(
 # "15 to 29 mL/min". The lookahead skips a clarithromycin row that applies only with certain HIV medicines.
 RANGE = re.compile(r"\b(\d{1,2})\s*(?:to|and|-|–)\s*(\d{2}) mL/min(?!\) taking concomitant)", re.I)
 # Words instead of a number. FDA counts "severe" as below 30 mL/min (Table 1, https://www.fda.gov/media/78573/download).
-# "Advanced" has no fixed number, so it is used only below 15, which KDIGO 2024 calls kidney failure
-# (Table 2, https://kdigo.org/wp-content/uploads/2024/03/KDIGO-2024-CKD-Guideline.pdf).
-WORDING = re.compile(r"\b(severe|advanced) (?:renal|kidney) (?:impairment|insufficiency|dysfunction|disease|failure)", re.I)
+# "Advanced" has no fixed number. Only NSAID labels here use it, and KDIGO 2012 says to avoid NSAIDs below 30
+# (Table 32, page 103, https://kdigo.org/wp-content/uploads/2017/02/KDIGO_2012_CKD_GL.pdf).
+WORDING = re.compile(r"\b(?:severe|advanced) (?:renal|kidney) (?:impairment|insufficiency|dysfunction|disease|failure)", re.I)
 
 
 def kidney_number(quote, egfr):
@@ -167,7 +178,7 @@ def range_note(quote, egfr):
 
 
 def kidney_wording(quote, egfr):
-    return any(egfr < (30 if w.lower() == "severe" else 15) for w in WORDING.findall(quote))
+    return egfr < 30 and bool(WORDING.search(quote))
 
 
 def renal_agent(case):
@@ -178,6 +189,9 @@ def renal_agent(case):
         hits = []
         for s, q in labels.search(drug, ["contraindications", "boxed_warning", "dosage_and_administration",
                                          "warnings_and_cautions", "warnings"], pattern):
+            part = labels.clause(q, pattern)
+            if s not in ("contraindications", "boxed_warning") and (kidney_number(part, case.egfr) or kidney_wording(part, case.egfr)):
+                q = part
             number = kidney_number(q, case.egfr)
             if number or kidney_wording(q, case.egfr):
                 sev = severity(s, q)
@@ -240,6 +254,8 @@ def verify(finding, case=None):
     elif f.kind == "allergy":
         ok = any(_allergy_quote(o, f.quote) for o in others)
     else:
+        if _other_ingredient(f.label_drug, f.section, f.quote):
+            return "quote is about another ingredient of the combination product"
         ok = any(CONDITIONS[o].search(f.quote) for o in others if o in CONDITIONS)
     return None if ok else "quote does not mention the other drug, class or condition"
 

@@ -53,6 +53,21 @@ def negated(drug, section, quote):
     return False
 
 
+# Label highlights run many short warnings together, each ending in a cross-reference: "... ( 5.7 ) Exacerbation of ...".
+_CLAUSE_END = re.compile(r"\(\s*\d+(?:\.\d+)?(?:\s*,\s*\d+(?:\.\d+)?)*\s*\)\s+(?=[A-Z])")
+
+
+def clause(quote, pattern):
+    """The part of a run-together quote that holds the match, still verbatim, so that "not recommended" about one thing
+    is not read as advice about the next."""
+    m = pattern.search(quote)
+    if not m:
+        return quote
+    ends = [e.end() for e in _CLAUSE_END.finditer(quote)]
+    part = quote[max([e for e in ends if e <= m.start()], default=0):min([e for e in ends if e >= m.end()], default=len(quote))].strip()
+    return part if len(part) >= MIN_QUOTE else quote
+
+
 def search(drug, sections, pattern):
     """Yield (section, verbatim quote) for every non-negated sentence matching the pattern."""
     for section in sections:
