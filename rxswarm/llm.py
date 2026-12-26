@@ -3,6 +3,7 @@ import json
 
 from . import labels
 from .agents import RISK_SECTIONS, Finding, severity
+from .knowledge import CONDITIONS
 
 MODEL = "claude-opus-5-6"
 SECTIONS = RISK_SECTIONS + ["dosage_and_administration"]
@@ -26,6 +27,11 @@ SCHEMA = {
             "quote": {"type": "string"}}}}}}
 
 
+def _severity(f):
+    about = [CONDITIONS[s] for s in f["subjects"] if s in CONDITIONS] if f["kind"] == "condition" else []
+    return severity(f["section"], labels.clause(f["quote"], about[0]) if about else f["quote"])
+
+
 def llm_agent(case, client=None):
     if client is None:
         import anthropic  # imported here so the rest of the package runs without the SDK
@@ -43,6 +49,6 @@ def llm_agent(case, client=None):
         raise RuntimeError(f"LLM agent returned no usable output: {response.stop_reason}")
     text = next(b.text for b in reversed(response.content) if b.type == "text")
     known = {*case.drugs, *case.conditions}
-    return [Finding("llm", f["kind"], tuple(sorted(f["subjects"])), severity(f["section"], f["quote"]),
+    return [Finding("llm", f["kind"], tuple(sorted(f["subjects"])), _severity(f),
                     f["label_drug"], f["section"], f["quote"], "llm")
             for f in json.loads(text)["findings"] if f["subjects"] and set(f["subjects"]) <= known]
