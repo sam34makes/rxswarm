@@ -313,3 +313,37 @@ def test_a_warning_about_the_whole_combination_still_counts():
     quote = next(q for _, q in labels.search("amlodipine", ["warnings_and_cautions"], __import__("re").compile("When pregnancy is detected")))
     assert verify(finding(kind="condition", subjects=("amlodipine", "pregnancy"), label_drug="amlodipine",
                           section="warnings_and_cautions", quote=quote)) is None
+
+
+def condition_quote(drug, condition, section, says):
+    text = next(s for s in labels.sentences(drug, section) if says in s)
+    return verify(finding(kind="condition", subjects=tuple(sorted((drug, condition))), label_drug=drug, section=section, quote=text))
+
+
+@pytest.mark.parametrize("drug, condition, section, says", [
+    ("alprazolam", "pregnancy", "pregnancy", "encouraged to register patients"),                # a registry phone number
+    ("alprazolam", "pregnancy", "pregnancy", "do not report a clear association"),              # reassurance
+    ("amitriptyline", "pregnancy", "warnings", "no adequate and well-controlled studies"),      # no data either way
+    ("enalapril", "heart failure", "dosage_and_administration", "2.2 Heart Failure The recommended initial dose"),  # what it treats
+    ("montelukast", "asthma", "dosage_and_administration", "For asthma, administer montelukast"),
+    ("digoxin", "heart failure", "dosage_and_administration", "The doses are based on studies in adult patients"),
+    ("rivaroxaban", "coronary artery disease", "indications_and_usage", "Patients with Coronary Artery Disease (CAD) XARELTO")])  # not a warning section
+def test_llm_cannot_turn_a_mere_mention_into_a_warning(drug, condition, section, says):
+    assert "warn" in (condition_quote(drug, condition, section, says) or "")
+
+
+@pytest.mark.parametrize("drug, condition, section, says", [
+    ("valproate", "pregnancy", "warnings_and_cautions", "can cause neural tube defects"),
+    ("celecoxib", "pregnancy", "warnings_and_cautions", "Limit use of NSAIDs"),
+    ("celecoxib", "heart failure", "warnings_and_cautions", "increase in hospitalizations for heart failure"),
+    ("fluconazole", "pregnancy", "warnings", "potential risk of spontaneous abortion"),         # "not been confirmed", still a warning
+    ("oxycodone", "respiratory depression", "dosage_and_administration", "Respiratory depression can occur at any time"),
+    ("carvedilol", "asthma", "warnings_and_cautions", "should, in general, not receive"),
+    ("sertraline", "liver disease", "dosage_and_administration", "are half the"),               # a lower dose is a warning
+    ("methotrexate", "liver disease", "warnings_and_cautions", "hepatic disease is unknown"),
+    ("alprazolam", "pregnancy", "warnings_and_cautions", "can result in neonatal sedation"),
+    ("zolpidem", "liver disease", "dosage_and_administration", "do not clear the drug as rapidly"),
+    ("apixaban", "active bleeding", "drug_interactions", "The rate of ISTH major bleeding"),
+    ("montelukast", "asthma", "warnings_and_cautions", "may present with systemic eosinophilia")])
+def test_llm_can_still_report_a_warning_without_the_word_avoid(drug, condition, section, says):
+    assert condition_quote(drug, condition, section, says) is None

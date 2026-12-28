@@ -99,6 +99,30 @@ def interaction_agent(case, use_classes=True):
 ADVICE = re.compile(r"\bavoid(?:ed)?\b|not recommended|should not be used|contraindicated|fetal harm|"
                     r"harm when administered to a pregnant|discontinue[^.;]{0,40} when pregnancy", re.I)
 ADVICE_SECTIONS = ["warnings_and_cautions", "warnings", "pregnancy", "dosage_and_administration"]
+# The LLM agent may also quote softer warnings ("can cause", "monitor", a lower dose), so the verifier needs a wider list.
+# A sentence with none of these words only mentions the condition, for example as the disease the drug treats.
+WARNS = re.compile(
+    r"risk|hazard|caution|harm|toxic|fatal|lethal|death|\bdied\b|surviv|mortality|morbidity|injur|serious|severe|life-threatening|"
+    r"miscarriage|abortion|defect|malformation|abnormalit|deformit|teratogen|adverse|reactions?\b|symptoms|signs of|complication|"
+    r"avoid|contraindicat|should(?:,? in general,)? not\b|\bnot (?:recommended|receive|indicated|been studied)|only if|unknown|preferable|hospital|"
+    r"monitor|\bmeasure\b|\bobserve|\bevaluate (?:patients|renal)|recogni[sz]e|reported|reports? of|incidence|excess|may require|"
+    r"worsen|exacerbat|precipitat|aggravat|provok|induce|\bcaus(?:e[ds]?|ing)\b|result(?:s|ed|ing)? in|lead(?:s|ing)? to|led to|may produce|"
+    r"increase|\bdevelop(?:s|ed)?\b|occur|associat|discontinu|withh[eo]ld|\bstop|reduc|decrease|adjust|lower|\blimit |careful|closely|consider|"
+    r"withdrawal|suscept|mask|prolong|torsade|\brate of\b|may present with|do not clear|\bis limited\b|"
+    r"\d mg\b[^;]*hepatic impairment|hepatic impairment[^;]*(?:\d mg\b|\bhalf\b)", re.I)
+# Reassurance, missing data and study or registry descriptions, which may still contain a word such as "risk".
+NO_WARNING = re.compile(
+    r"not (?:been )?observed|have not confirmed|not been conducted|no adequate|not report a clear|not detected|insufficient (?:to|for)|"
+    r"exposure registry|\benroll\b|well tolerated|no (?:increase|difference)|start(?:ing|ed)? at \d[^;]* and increase", re.I)
+
+
+def _warns(section, quote, condition):
+    """Does the part of the quote about this condition warn, or only mention it?"""
+    if section in ("contraindications", "boxed_warning"):
+        return True
+    part = labels.clause(quote, condition)
+    return section in RISK_SECTIONS + ADVICE_SECTIONS and bool(
+        ADVICE.search(part) or WARNS.search(part) and not NO_WARNING.search(part))
 
 
 def _other_ingredient(drug, section, quote):
@@ -256,7 +280,10 @@ def verify(finding, case=None):
     else:
         if _other_ingredient(f.label_drug, f.section, f.quote):
             return "quote is about another ingredient of the combination product"
-        ok = any(CONDITIONS[o].search(f.quote) for o in others if o in CONDITIONS)
+        named = [CONDITIONS[o] for o in others if o in CONDITIONS and CONDITIONS[o].search(f.quote)]
+        if named and not any(_warns(f.section, f.quote, c) for c in named):
+            return "quote mentions the condition but does not warn about it"
+        ok = bool(named)
     return None if ok else "quote does not mention the other drug, class or condition"
 
 

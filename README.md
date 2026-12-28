@@ -36,7 +36,7 @@ case → router → interaction, condition, allergy, kidney, duplicate agents �
 
 - **Router:** calls only the agents a case needs.
 - **Agents:** search label text for the other drug's name, its class, or the enzyme it affects.
-- **Verifier:** checks that the quote is in the cited section, names the right thing, and doesn't say "no effect" or "should not be discontinued", even if the "no" was cut off. Kidney quotes must also apply to the eGFR given. If the label's advice is only for a higher range, the warning stays, with a note that its dose is not for this patient. Duplicate-therapy warnings, and an allergy to a listed drug whose label doesn't name it, have no quote; they are checked against the class table.
+- **Verifier:** checks that the quote is in the cited section, names the right thing, and doesn't say "no effect" or "should not be discontinued", even if the "no" was cut off. A quote about a condition must also warn about it: a sentence that only names the condition, reassures, or gives the usual dose for it is rejected. Kidney quotes must also apply to the eGFR given. If the label's advice is only for a higher range, the warning stays, with a note that its dose is not for this patient. Duplicate-therapy warnings, and an allergy to a listed drug whose label doesn't name it, have no quote; they are checked against the class table.
 - **Silence:** every check that found nothing is listed by name.
 - **LLM agent:** can suggest more findings, but goes through the same verifier.
 
@@ -116,7 +116,7 @@ This sends the case to the Claude API, which costs money and retains data for 30
 - Aspirin has no usable label here, so only the other drug's label is searched. The tool says so.
 - The kidney agent treats eGFR and creatinine clearance as the same number. They are not.
 - When a label says "severe" kidney impairment without a number, it is read as below 30, as in [FDA guidance](https://www.fda.gov/media/78573/download) (Table 1). "Advanced" has no agreed number. Only the ibuprofen, naproxen, celecoxib and meloxicam labels use it here, and it is also read as below 30, because [KDIGO 2012](https://kdigo.org/wp-content/uploads/2017/02/KDIGO_2012_CKD_GL.pdf) (Table 32, page 103) says to avoid NSAIDs below 30.
-- For conditions and pregnancy, only sentences that advise against the drug or mention harm to a fetus are used. Softer wording is missed.
+- For conditions and pregnancy, only sentences that advise against the drug or mention harm to a fetus are used. Softer wording is missed. The optional LLM agent may quote softer warnings. For those, the verifier looks for warning words, so a few sentences that only describe a condition can still pass, rated "monitor", and an unusually worded warning can be rejected. Rejected quotes are listed in the `--json` output.
 - The drug class table was written by hand and needs expert review.
 - The swarm runs in one process. It has no networking, access control or encryption, and shared weights can still leak information about training data.
 
