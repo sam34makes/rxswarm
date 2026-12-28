@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the information below."
+type: software
+title: "RxSwarm: pharmacy safety agents that must quote an FDA label"
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/sam34makes/rxswarm"
+authors:
+  - given-names: Amir
+    family-names: Hashemi
+abstract: >-
+  RxSwarm checks a medication list with a team of small agents. Every
+  label-based warning must quote the FDA label it came from, and a separate
+  verifier rejects any quote that is not there. It covers 74 common drugs. The
+  repository also has a simulation of swarm learning between four pharmacies
+  and an exporter for language model training data. The software, its test cases
+  and its training data were made with AI assistance. For research and education
+  only: no pharmacist has reviewed it, and it must not be used for patient care.
+keywords:
+  - medication safety
+  - drug interactions
+  - FDA drug labels
+  - swarm learning
+  - large language models
