@@ -176,7 +176,8 @@ THRESHOLD = re.compile(_KIDNEY + r"[^.;]{0,60}?(below|less than|under|<|≤)\s*(
 # "15 to 29 mL/min". The lookahead skips a clarithromycin row that applies only with certain HIV medicines.
 RANGE = re.compile(r"\b(\d{1,2})\s*(?:to|and|-|–)\s*(\d{2}) mL/min(?!\) taking concomitant)", re.I)
 # Words instead of a number. FDA counts "severe" as below 30 mL/min (Table 1, https://www.fda.gov/media/78573/download).
-# "Advanced" has no fixed number. Only NSAID labels here use it, and KDIGO 2012 says to avoid NSAIDs below 30
+# Only NSAID labels here say "advanced", with no number. Advanced CKD commonly means below 30
+# (Hazzan 2016, https://doi.org/10.1053/j.ackd.2016.04.005), and KDIGO 2012 says to avoid NSAIDs below 30
 # (Table 32, page 103, https://kdigo.org/wp-content/uploads/2017/02/KDIGO_2012_CKD_GL.pdf).
 WORDING = re.compile(r"\b(?:severe|advanced) (?:renal|kidney) (?:impairment|insufficiency|dysfunction|disease|failure)", re.I)
 
